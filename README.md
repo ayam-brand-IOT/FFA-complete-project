@@ -5,7 +5,7 @@ Monorepo del sistema FFA para captura, analisis y trazabilidad de filetes de pes
 | Componente | Ruta | Rol | Puerto |
 | --- | --- | --- | --- |
 | `ffa-app` | `./ffa-app` | Aplicacion Python que controla hardware, vision y Socket.IO, y puede servir la UI compilada | `3030` |
-| `ffa-server` | `./ffa-server` | API REST en Node.js para lotes, muestras, imagenes extra y exportacion a Excel | `3002` |
+| `ffa-server` | `./ffa-server` | API REST en Node.js: lotes, muestras, pruebas del lote, reporte PDF y Excel, copias guardadas | `3002` |
 | `user-interface` | `./user-interface` | Frontend Vue 3 + Vuetify para operar el sistema | `8080` en desarrollo, compilado dentro de `ffa-app/dist` en despliegue |
 
 ## Arquitectura
@@ -24,6 +24,19 @@ ffa-app :3030 -----> ffa-server :3002
 Camara + bascula/RS485 + GPIO
 ```
 
+### En produccion
+
+```text
+ffa-station (Raspberry Pi 5)                      cfpp-server (10.20.30.100)
+  kiosk Chromium -> ffa-app :3030 (UI + /manual/)    ffa-server :3002
+  UI -> <host>:3002 -> reenvio socat ----------->      SQLite, fotos, exports/
+                                                        |
+                                                        v
+                                              carpeta compartida \\10.20.30.43\ffa
+```
+
+Desde el 2026-11-13 `ffa-server` corre en `cfpp-server`; la estacion reenvia su puerto `3002` hacia alla, asi que la UI no cambio. Al terminar cada lote se guardan el reporte PDF y el Excel en el server y se copian a la carpeta compartida.
+
 ## Flujo funcional
 
 1. El operador selecciona o crea un lote en la UI.
@@ -31,6 +44,19 @@ Camara + bascula/RS485 + GPIO
 3. `ffa-app` transmite video, lee peso, captura imagenes y ejecuta el analisis.
 4. La UI envia la muestra final a `ffa-server`, que la guarda en SQLite junto con defectos e imagen.
 5. La UI consulta historial, imagenes extra, tension y exportacion de Excel desde `ffa-server`.
+6. Al terminar el lote, la UI pide a `ffa-server` guardar una copia del PDF y el Excel; el server la sube a la carpeta compartida.
+
+## Reportes y Excel
+
+| Donde | Como |
+| --- | --- |
+| Carpeta compartida | `\\10.20.30.43\ffa`, una carpeta por lote terminado: `<AAAAMMDD-HHMMSS>_<lote>/` con el `.pdf` y el `.xlsx` |
+| Lista de copias guardadas | `http://10.20.30.100:3002/ffa-station/getdata` (desde la red de la estacion: `http://ffa-station.local:3002/...`) |
+| PDF / Excel de una copia | `/ffa-station/getdata/<numero o stamp>/pdf` y `/excel` |
+| PDF / Excel con los datos actuales | `/download-lot-report/<lote>` y `/download-lot-samples/<lote>` |
+| Manual | seccion 17 *Reports on the server*, con un buscador: `http://ffa-station.local:3030/manual/#reports` |
+
+Detalle de la API en [ffa-server/README.md](./ffa-server/README.md#reportes-guardados).
 
 ## Estructura del repositorio
 
@@ -98,8 +124,8 @@ Si quieres correr en laptop sin hardware, revisa primero [DOCKER_MODES.md](./DOC
 
 ## Estado actual y notas utiles
 
-- `ffa-app` sirve la SPA compilada desde `ffa-app/dist`, pero en el repo solo hay un placeholder. Para despliegue hay que compilar `user-interface` y copiar su `dist/` dentro de `ffa-app/dist/`.
-- `ffa-server` ignora hoy variables como `PORT` y `DATABASE_PATH` del compose; el codigo usa puerto fijo `3002` y abre `fish_analysis.db` desde su directorio de trabajo.
+- `ffa-app` sirve la SPA compilada desde `ffa-app/dist`. `npm run build` en `user-interface` escribe ahi directo, y `ffa-app/tools/deploy/deploy-station.sh` la despliega en la estacion con respaldo.
+- `ffa-server` usa `PORT`, `DATABASE_PATH`, `UPLOADS_PATH` y `EXPORTS_PATH`; se despliega en `cfpp-server` (ver [ffa-server/README.md](./ffa-server/README.md#despliegue-en-produccion-cfpp-server)).
 - `run-docker.sh prod` espera un archivo `docker-compose.rpi5.yml`, pero ese archivo no esta versionado en este repo.
 
 ## Documentacion por modulo
